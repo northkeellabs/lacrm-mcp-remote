@@ -53,6 +53,8 @@ function page(title: string, body: string, status = 200, base?: Headers): Respon
   return new Response(html, { status, headers: securityHeaders(n, base) });
 }
 
+const FOOTER = `<p><small>Run by Northkeel Labs. <a href="https://northkeellabs.com/privacy" rel="noopener">Privacy policy</a> &middot; <a href="https://github.com/northkeellabs/lacrm-mcp-remote#readme" rel="noopener">Documentation</a> &middot; Support: <a href="mailto:contact@northkeellabs.com">contact@northkeellabs.com</a></small></p>`;
+
 export function errorPage(message: string, status = 400): Response {
   return page("Authorization error", `<h1>Authorization could not continue</h1><div class="box err"><p>${esc(message)}</p></div>`, status);
 }
@@ -80,7 +82,8 @@ ${loopback}
 </fieldset>
 <p><small>The key is checked with one read-only call to LACRM, then stored only inside the encrypted grant for this connection; it is never shown to the app. To revoke access at any time, delete or rotate the key in LACRM. This server is independent and unofficial, not affiliated with Less Annoying CRM.</small></p>
 <p><button type="submit" name="decision" value="approve">Allow</button><button type="submit" name="decision" value="deny">Deny</button></p>
-</form>`;
+</form>
+${FOOTER}`;
   return page(`Authorize ${d.clientName}`, body, 200, headers);
 }
 
@@ -168,7 +171,7 @@ export const defaultHandler: ExportedHandler<Env> = {
     if (url.pathname === "/" && request.method === "GET") {
       return page(
         "lacrm-mcp-remote",
-        `<h1>lacrm-mcp-remote</h1><p>Unofficial remote MCP server for Less Annoying CRM. Connect an MCP client to <code>${esc(env.MCP_RESOURCE)}</code>.</p><p><small>Independent project, not affiliated with Less Annoying CRM.</small></p>`,
+        `<h1>lacrm-mcp-remote</h1><p>Unofficial remote MCP server for Less Annoying CRM. Connect an MCP client to <code>${esc(env.MCP_RESOURCE)}</code>.</p><p><small>Independent project, not affiliated with Less Annoying CRM.</small></p>${FOOTER}`,
       );
     }
     return new Response("Not found", { status: 404 });

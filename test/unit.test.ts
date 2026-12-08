@@ -137,3 +137,15 @@ describe("RateLimiter Durable Object", () => {
     expect((await stub.hit(2, t0 + 60_001)).ok).toBe(true); // new window
   });
 });
+
+describe("release metadata", () => {
+  it("package.json, server.json and SERVER_VERSION carry the same version", async () => {
+    const pkg = (await import("../package.json")).default as { version: string };
+    const reg = (await import("../server.json")).default as { version: string; name: string; remotes: { url: string }[] };
+    const { SERVER_VERSION } = await import("../src/tools");
+    expect(pkg.version).toBe(SERVER_VERSION);
+    expect(reg.version).toBe(SERVER_VERSION);
+    expect(reg.name).toBe("com.northkeellabs/lacrm-mcp-remote");
+    expect(reg.remotes[0].url).toBe("https://lacrm-mcp.northkeellabs.com/mcp");
+  });
+});

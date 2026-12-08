@@ -18,7 +18,7 @@ export const READ_TOOLS = [
 ] as const;
 export const WRITE_TOOLS = ["create_contact", "add_note", "create_task", "update_pipeline_item_status"] as const;
 
-export const SERVER_VERSION = "0.1.0";
+export const SERVER_VERSION = "0.1.1";
 
 export class ToolError extends Error {}
 
@@ -28,8 +28,35 @@ const MaxResults = z.number().int().min(1).max(50).default(20).describe("Results
 const PageNo = z.number().int().min(1).max(1000).default(1).describe("Page number, starting at 1");
 const IsoDate = z.iso.date();
 
+// Human-readable tool titles, shown in the client's tool list and permission prompts.
+export const TOOL_TITLES: Record<string, string> = {
+  search_contacts: "Search contacts",
+  get_contact: "Get contact",
+  list_contact_notes: "List contact notes",
+  list_tasks: "List tasks",
+  list_pipelines: "List pipelines",
+  list_pipeline_items: "List pipeline items",
+  create_contact: "Create contact",
+  add_note: "Add note to contact",
+  create_task: "Create task",
+  update_pipeline_item_status: "Update pipeline item status",
+};
+
+// Annotations (MCP ToolAnnotations). openWorldHint is false everywhere: every tool only touches the
+// signed-in user's own LACRM account through one fixed API, never the open web.
 const READ = { readOnlyHint: true, openWorldHint: false };
-const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
+// Purely additive writes: they create a record and never change or remove existing data. Calling them
+// twice creates two records, so they are not idempotent.
+const CREATE = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
+// Overwrites the item's current status (and appends a history note when `note` is given), so it is
+// destructive in the MCP sense and not strictly idempotent.
+const OVERWRITE = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false };
+const ANNOTATIONS: Record<string, Record<string, boolean>> = {
+  create_contact: CREATE,
+  add_note: CREATE,
+  create_task: CREATE,
+  update_pipeline_item_status: OVERWRITE,
+};
 
 type Rec = Record<string, any>;
 const isRec = (v: unknown): v is Rec => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -95,7 +122,14 @@ export function canWrite(scopes: readonly string[]): boolean {
 export function buildServer(ctx: ToolContext): McpServer {
   const writable = canWrite(ctx.scopes);
   const server = new McpServer(
-    { name: "lacrm", version: SERVER_VERSION },
+    {
+      name: "lacrm",
+      title: "Less Annoying CRM (unofficial, by Northkeel Labs)",
+      description:
+        "Unofficial remote MCP server that lets Claude search and, with your permission, update your own Less Annoying CRM account. Built and run by Northkeel Labs; not affiliated with Less Annoying CRM.",
+      websiteUrl: "https://github.com/northkeellabs/lacrm-mcp-remote",
+      version: SERVER_VERSION,
+    },
     {
       instructions:
         "Unofficial tools for reading and updating a Less Annoying CRM account." +
@@ -112,9 +146,13 @@ export function buildServer(ctx: ToolContext): McpServer {
     write = false,
   ) {
     if (write && !writable) return; // not even listed
+    const title = TOOL_TITLES[name];
+    if (!title) throw new Error(`tool ${name} has no title`);
+    const hints = write ? ANNOTATIONS[name] : READ;
+    if (!hints) throw new Error(`write tool ${name} has no annotations`);
     server.registerTool(
       name,
-      { description, inputSchema, annotations: write ? WRITE : READ },
+      { title, description, inputSchema, annotations: { title, ...hints } },
       (async (args: z.infer<S>) => {
         // Enforced on every call, independent of registration.
         if (write && !canWrite(ctx.scopes)) return fail("This grant is read-only; write tools are disabled.");
@@ -342,7 +380,7 @@ export function buildServer(ctx: ToolContext): McpServer {
 
   tool(
     "update_pipeline_item_status",
-    "Move a pipeline item to another status (calls EditPipelineItem). Status automations are explicitly not run. Returns a confirmation.",
+    "Move a pipeline item to another status (calls EditPipelineItem). This overwrites the item's current status; this server does not keep the previous one. Status automations are explicitly not run. Returns a confirmation.",
     z.object({
       pipeline_item_id: Uid,
       status_id: Uid.describe("Target status id (see list_pipelines)"),

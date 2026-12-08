@@ -1,6 +1,6 @@
 {
   "name": "lacrm-mcp-remote",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "description": "Unofficial remote MCP server for Less Annoying CRM on Cloudflare Workers with OAuth 2.1",
