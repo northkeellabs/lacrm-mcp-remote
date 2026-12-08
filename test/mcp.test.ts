@@ -3,6 +3,7 @@ import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mcpApiHandler } from "../src/mcp";
 import { DATA_NOTICE } from "../src/security";
+import { SERVER_VERSION } from "../src/tools";
 import { callTool, getToken, GOOD_KEY, mockLacrm, parseMcp, RESOURCE, rpc, rpcRaw, USER_ID, type LacrmResponder } from "./helpers";
 
 const READ6 = ["get_contact", "list_contact_notes", "list_pipeline_items", "list_pipelines", "list_tasks", "search_contacts"];
@@ -63,8 +64,76 @@ describe("scope gating", () => {
     expect(tools.map((t: any) => t.name).sort()).toEqual([...READ6, ...WRITE4].sort());
     for (const t of tools) {
       expect(t.annotations.readOnlyHint).toBe(READ6.includes(t.name));
-      if (WRITE4.includes(t.name)) expect(t.annotations.destructiveHint).toBe(false);
     }
+  });
+
+  // Connectors Directory requirement: every tool has a human-readable title and the applicable hints.
+  const TITLES: Record<string, string> = {
+    search_contacts: "Search contacts",
+    get_contact: "Get contact",
+    list_contact_notes: "List contact notes",
+    list_tasks: "List tasks",
+    list_pipelines: "List pipelines",
+    list_pipeline_items: "List pipeline items",
+    create_contact: "Create contact",
+    add_note: "Add note to contact",
+    create_task: "Create task",
+    update_pipeline_item_status: "Update pipeline item status",
+  };
+
+  it("every tool has a title and the right hints (write grant, all 10 tools)", async () => {
+    withLacrm(() => ({}));
+    const token = await getToken("write");
+    const tools = (await rpc(token, "tools/list")).result.tools;
+    expect(tools).toHaveLength(10);
+    for (const t of tools) {
+      expect(typeof t.title).toBe("string");
+      expect(t.title.trim().length).toBeGreaterThan(0);
+      expect(t.title).toBe(TITLES[t.name]);
+      expect(t.annotations.title).toBe(t.title);
+      expect(t.name.length).toBeLessThanOrEqual(64);
+      expect(t.description.length).toBeGreaterThan(20);
+      // Nothing talks to the open web.
+      expect(t.annotations.openWorldHint).toBe(false);
+      if (READ6.includes(t.name)) {
+        expect(t.annotations.readOnlyHint).toBe(true);
+        // destructiveHint is meaningless on a read-only tool and must not claim otherwise.
+        expect(t.annotations.destructiveHint ?? false).toBe(false);
+      } else {
+        expect(t.annotations.readOnlyHint).toBe(false);
+        // Explicit, never left to the spec default (which is true).
+        expect(typeof t.annotations.destructiveHint).toBe("boolean");
+        expect(typeof t.annotations.idempotentHint).toBe("boolean");
+        // Creating twice creates two records; moving an item with a note appends history twice.
+        expect(t.annotations.idempotentHint).toBe(false);
+      }
+    }
+    // Additive creates are non-destructive; the one tool that overwrites existing data is destructive.
+    const byName = Object.fromEntries(tools.map((t: any) => [t.name, t]));
+    for (const n of ["create_contact", "add_note", "create_task"]) expect(byName[n].annotations.destructiveHint).toBe(false);
+    expect(byName.update_pipeline_item_status.annotations.destructiveHint).toBe(true);
+  });
+
+  it("read-only grant: all 6 listed tools have titles and readOnlyHint", async () => {
+    withLacrm(() => ({}));
+    const token = await getToken("read");
+    const tools = (await rpc(token, "tools/list")).result.tools;
+    expect(tools).toHaveLength(6);
+    for (const t of tools) {
+      expect(t.title).toBe(TITLES[t.name]);
+      expect(t.annotations.readOnlyHint).toBe(true);
+    }
+  });
+
+  it("initialize reports server title, description and the current version", async () => {
+    withLacrm(() => ({}));
+    const token = await getToken("write");
+    const init = await rpc(token, "initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "t", version: "1" } });
+    const info = init.result.serverInfo;
+    expect(info.name).toBe("lacrm");
+    expect(info.title).toContain("Less Annoying CRM");
+    expect(info.description).toContain("Northkeel Labs");
+    expect(info.version).toBe(SERVER_VERSION);
   });
 });
 

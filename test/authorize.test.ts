@@ -27,6 +27,8 @@ describe("GET /authorize", () => {
     expect(html).toContain("lacrm.read");
     expect(html).toContain("stored only inside the encrypted grant");
     expect(html).toContain("rotate the key in LACRM");
+    expect(html).toContain("https://northkeellabs.com/privacy");
+    expect(html).toContain("contact@northkeellabs.com");
     expect(html).not.toMatch(/<script/i);
     expect(html).toMatch(/<form method="post"/);
     expect(handle).not.toBe("");

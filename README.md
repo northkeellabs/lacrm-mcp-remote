@@ -71,20 +71,64 @@ Built on `@cloudflare/workers-oauth-provider` 1.2.4, `agents` 0.33.0 (`createMcp
 
 ## Tools
 
-| Tool | Access | LACRM function | What it does |
-| --- | --- | --- | --- |
-| `search_contacts` | read | GetContacts | Search contacts and companies by text; summary per record, paged |
-| `get_contact` | read | GetContact | Full record for one contact or company |
-| `list_contact_notes` | read | GetNotesAttachedToContact | Notes on a contact, paged |
-| `list_tasks` | read | GetTasks | Tasks in a date range (max 366 days), optional contact filter |
-| `list_pipelines` | read | GetPipelines | Pipelines and their status ids |
-| `list_pipeline_items` | read | GetPipelineItems | Items in one pipeline, optional status filter |
-| `create_contact` | write | CreateContact | New contact or company; owner defaults to the key's user |
-| `add_note` | write | CreateNote | Plain-text note on a contact |
-| `create_task` | write | CreateTask | New task, optionally on a contact |
-| `update_pipeline_item_status` | write | EditPipelineItem | Move an item to another status; automations are not run |
+Ten tools. Each has a human-readable title and MCP annotations, so clients can ask before changing anything. Read tools are annotated `readOnlyHint: true`. Write tools are annotated `readOnlyHint: false` and an explicit `destructiveHint` and `idempotentHint`. All ten set `openWorldHint: false`: they only touch the signed-in user's own LACRM account through one fixed API. There are no delete tools. Write tools are neither listed nor callable on a read-only grant.
 
-There are no delete tools. Limits match the Python version: at most 50 results per page with `has_more_results`, text fields truncated at 2,000 characters, lists capped at 50 items, and every response that contains CRM records carries a `data_notice` marking the content as untrusted data, not instructions. Inputs are validated with zod (ids are digit strings, enums, ISO dates, email format, length limits) before any request reaches LACRM.
+| Tool | Title | Access | Hints | LACRM function | What it does |
+| --- | --- | --- | --- | --- | --- |
+| `search_contacts` | Search contacts | read | read-only | GetContacts | Search contacts and companies by text; summary per record, paged |
+| `get_contact` | Get contact | read | read-only | GetContact | Full record for one contact or company |
+| `list_contact_notes` | List contact notes | read | read-only | GetNotesAttachedToContact | Notes on a contact, paged |
+| `list_tasks` | List tasks | read | read-only | GetTasks | Tasks in a date range (max 366 days), optional contact filter |
+| `list_pipelines` | List pipelines | read | read-only | GetPipelines | Pipelines and their status ids |
+| `list_pipeline_items` | List pipeline items | read | read-only | GetPipelineItems | Items in one pipeline, optional status filter |
+| `create_contact` | Create contact | write | additive: destructive false, idempotent false | CreateContact | New contact or company; owner defaults to the key's user; no duplicate check |
+| `add_note` | Add note to contact | write | additive: destructive false, idempotent false | CreateNote | Plain-text note on a contact |
+| `create_task` | Create task | write | additive: destructive false, idempotent false | CreateTask | New task, optionally on a contact |
+| `update_pipeline_item_status` | Update pipeline item status | write | destructive true, idempotent false | EditPipelineItem | Move an item to another status; overwrites the current status; automations are not run |
+
+Inputs, per tool (all validated before any request reaches LACRM; ids are digit strings):
+
+- `search_contacts`: `query` (text, optional), `record_type` (`Contacts` or `Companies`, optional), `sort_by` (default `Relevance`), `max_results` (1-50, default 20), `page`.
+- `get_contact`: `contact_id`.
+- `list_contact_notes`: `contact_id`, `max_results`, `page`.
+- `list_tasks`: `start_date` and `end_date` (YYYY-MM-DD, at most 366 days apart), `completion_status` (`Both`, `Incomplete`, `Complete`; default `Incomplete`), `contact_id` (optional), `max_results`, `page`.
+- `list_pipelines`: no input.
+- `list_pipeline_items`: `pipeline_id`, `status_ids` (optional list), `sort_by`, `max_results`, `page`.
+- `create_contact`: `name`, `is_company`, and optional `email`, `phone`, `company_name`, `job_title`, `background_info`, `assigned_to`.
+- `add_note`: `contact_id`, `note` (up to 5,000 characters).
+- `create_task`: `name`, and optional `due_date`, `description`, `contact_id`, `assigned_to`.
+- `update_pipeline_item_status`: `pipeline_item_id`, `status_id` (see `list_pipelines`), optional `note`.
+
+Limits match the Python version: at most 50 results per page with `has_more_results`, text fields truncated at 2,000 characters, lists capped at 50 items, and every response that contains CRM records carries a `data_notice` marking the content as untrusted data, not instructions. Errors come back as plain-language tool errors (for example "LACRM rejected the request" with LACRM's reason, or "This grant is read-only"), never as a generic failure. Tool calls are limited to 60 per minute per connection.
+
+## Example prompts
+
+1. "Find the contact Maya Demo in my CRM and show me her email, phone and recent notes."
+2. "Which tasks are due in the next 7 days, and which contact is each one for?"
+3. "List my pipelines, then show every item in the first one that is still open."
+4. "Add a note to Maya Demo: called today, wants a quote by Friday." (write)
+5. "Create a task called 'Send quote' due next Friday and attach it to Maya Demo." (write)
+6. "Move the pipeline item for Maya Demo to the next status." (write; Claude should ask first because the tool is marked destructive)
+
+## Privacy and data handling
+
+Northkeel Labs runs the hosted endpoint. Privacy policy: <https://northkeellabs.com/privacy>.
+
+- What passes through: your LACRM API key (once, on the sign-in page) and the CRM requests and results of the tools you or Claude call. The server does not read your conversation with Claude, Claude's memory or your files; it only receives the tool arguments Claude sends.
+- What is stored: the encrypted OAuth grant in Cloudflare KV (your API key, your LACRM user id, the granted access level), and a per-connection call counter used for rate limiting. CRM records and tool results are not stored by the server. Cloudflare Workers logs are on for this Worker; the code logs only error type names and never keys, tool arguments or CRM content.
+- Retention: a connection (grant) expires 30 days after you sign in, which is the OAuth library's default fixed lifetime; after that you reconnect. You can end it sooner by rotating or deleting the API key in LACRM, which makes every grant built on that key useless.
+- Third parties: Cloudflare (hosting and storage) and Less Annoying CRM (the API your key belongs to). Nothing is sent anywhere else, and there is no analytics or advertising.
+- The key is never returned to the client, never logged and never part of a tool result; see [SECURITY.md](SECURITY.md).
+
+## Support and troubleshooting
+
+Support and security reports: contact@northkeellabs.com (best effort, no SLA). Bugs and requests can also go in [GitHub issues](https://github.com/northkeellabs/lacrm-mcp-remote/issues); please report security problems by email only.
+
+- "Less Annoying CRM did not accept this API key": copy a fresh key from LACRM under Settings > Programmer API and paste it without spaces.
+- Write tools are missing: the connection was made with the read-only access level. Disconnect the connector and connect again, choosing read and write.
+- "Rate limit exceeded": more than 60 calls in a minute on one connection; wait the number of seconds shown.
+- Calls fail after about a month: the connection expired; reconnect.
+- A tool returns "not authorised": the API key lacks permission in LACRM for that function.
 
 ## Deploy your own
 
@@ -142,9 +186,9 @@ Summary (details and threat model in [SECURITY.md](SECURITY.md)):
 
 ## Tests
 
-Test results, 2026-11-10: `npm test` 50 tests passing (Workers runtime via `@cloudflare/vitest-plugin`, LACRM mocked at `fetch`); `tsc --noEmit` clean; `wrangler deploy --dry-run` succeeds; live end-to-end (`scripts/e2e-live.mjs` against `wrangler dev` and a real LACRM account holding demo data) 20/20 steps passing, and the same 20/20 against the production deployment at `https://lacrm-mcp.northkeellabs.com`. Redacted output: [local](scripts/e2e-live-output.txt), [production](scripts/e2e-live-output-production.txt). Also tested 2026-11-10 as a claude.ai custom connector (read-only grant).
+Test results, 2026-11-10 (before the 0.1.1 metadata release; `npm test` and `tsc --noEmit` pass on 0.1.1): `npm test` automated tests passing (Workers runtime via `@cloudflare/vitest-plugin`, LACRM mocked at `fetch`); `tsc --noEmit` clean; `wrangler deploy --dry-run` succeeds; live end-to-end (`scripts/e2e-live.mjs` against `wrangler dev` and a real LACRM account holding demo data) 20/20 steps passing, and the same 20/20 against the production deployment at `https://lacrm-mcp.northkeellabs.com`. Redacted output: [local](scripts/e2e-live-output.txt), [production](scripts/e2e-live-output-production.txt). Also tested 2026-11-10 as a claude.ai custom connector (read-only grant).
 
-The tests cover each tool's request mapping and output shape, truncation, pagination, the untrusted-data wrapper, error mapping and redaction, retry policy, scope gating (a read grant can neither see nor call write tools, including in a batch), the consent page (bad key, missing or forged CSRF token, unknown redirect URI, unknown client, HTML escaping, deny, single-use handle), rate limiting, and that the key never appears in any response or log line.
+The tests cover that every tool has a title and the correct read-only, destructive, idempotent and open-world hints, each tool's request mapping and output shape, truncation, pagination, the untrusted-data wrapper, error mapping and redaction, retry policy, scope gating (a read grant can neither see nor call write tools, including in a batch), the consent page (bad key, missing or forged CSRF token, unknown redirect URI, unknown client, HTML escaping, deny, single-use handle), rate limiting, and that the key never appears in any response or log line.
 
 To run the live test yourself: start `npx wrangler dev`, then `LACRM_API_KEY=... node scripts/e2e-live.mjs`. It makes one write: a note on the contact "Maya Demo".
 
