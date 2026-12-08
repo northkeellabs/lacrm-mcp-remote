@@ -154,4 +154,4 @@ This is an independent, unofficial project. It is not affiliated with, endorsed 
 
 ---
 
-Built by [Northkeel Labs](https://northkeellabs.com): AI agents and MCP servers that run inside your own systems.
+Built by [Northkeel Labs](https://northkeellabs.com), an applied AI lab. We build everything from AI agents and automations to data pipelines, 3D and custom software, for businesses worldwide.
